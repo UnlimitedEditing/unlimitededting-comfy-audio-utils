@@ -8,8 +8,9 @@ bands, and come back after the line.
 How:
 1. Everything is brought to 44.1 kHz stereo and cut / padded to the voice's length (the video's length).
 2. Levels: the speech level is the mean power of the voice's LOUD 23 ms frames (within 6 dB of its 95th percentile), so
-   leftover background in H3's track does not count as speech; each bed track's level is the mean power of its own
-   active frames. A track's gain puts it `*_below_voice_db` under the speech. No speech: the reference is -20 dBFS.
+   leftover background in H3's track does not count as speech; each bed track's level is measured the same way (its loud
+   frames: SA3 pieces are loud at the start and quiet later, so a mean let the opening sit only 0-4 dB under the speech in
+   the v3 test). A track's gain puts it `*_below_voice_db` under the speech. No speech: the reference is -20 dBFS.
 3. Duck: per 10 ms frame, voice activity = how close the voice's 150-5000 Hz band power is to its speech level (full at
    4 dB under, none at 12 dB under). A linear ramp reaches full depth `lookahead_ms` ahead of each active frame and lets
    go over `release_ms` after it. The dip is `duck_db` deep, scaled per band in the STFT domain: bass (< 200 Hz)
@@ -132,7 +133,7 @@ def duck_mix(voice, fx=None, music=None, fx_below_voice_db=8.0, music_below_voic
         w = _prep(track, n)
         if w is None:
             continue
-        lvl = _active_level(_frame_db(w))
+        lvl = _speech_level(_frame_db(w))
         if lvl is None:
             rep.append(f"{name} silent")
             continue

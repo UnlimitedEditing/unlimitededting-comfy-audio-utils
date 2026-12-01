@@ -326,6 +326,8 @@ class H3SoundSplit:
     CATEGORY = "audio/utils"
 
     def run(self, prompt, mode, add_style):
+        # what the platform actually delivered (its prompt parser can strip [..] and <..> before this node runs)
+        print(f"[UE_H3SoundSplit] input: {prompt!r}"[:2000])
         r = split_prompt(prompt, int(mode), bool(add_style))
         logging.info("[UE_H3SoundSplit] %s", r["report"])
         print(f"[UE_H3SoundSplit] {r['report']}\n[UE_H3SoundSplit] H3 prompt: {r['h3']}")
