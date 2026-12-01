@@ -568,6 +568,15 @@ except Exception as _bg_err:
     print(f"[unlimitededting-comfy-audio-utils] background-to-grey not loaded: {_bg_err}")
     _BG_CLASS_MAPPINGS, _BG_DISPLAY_MAPPINGS = {}, {}
 
+try:
+    from .mode_guard import (
+        NODE_CLASS_MAPPINGS as _GUARD_CLASS_MAPPINGS,
+        NODE_DISPLAY_NAME_MAPPINGS as _GUARD_DISPLAY_MAPPINGS,
+    )
+except Exception as _guard_err:
+    print(f"[unlimitededting-comfy-audio-utils] mode guard not loaded: {_guard_err}")
+    _GUARD_CLASS_MAPPINGS, _GUARD_DISPLAY_MAPPINGS = {}, {}
+
 # Expose node(s) to ComfyUI
 NODE_CLASS_MAPPINGS = {
     "Audio Duration": AudioDurationNode,
@@ -580,6 +589,7 @@ NODE_CLASS_MAPPINGS = {
     **_H3S_CLASS_MAPPINGS,
     **_DUCK_CLASS_MAPPINGS,
     **_BG_CLASS_MAPPINGS,
+    **_GUARD_CLASS_MAPPINGS,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -593,6 +603,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     **_H3S_DISPLAY_MAPPINGS,
     **_DUCK_DISPLAY_MAPPINGS,
     **_BG_DISPLAY_MAPPINGS,
+    **_GUARD_DISPLAY_MAPPINGS,
 }
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
