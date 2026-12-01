@@ -559,6 +559,15 @@ except Exception as _duck_err:
     print(f"[unlimitededting-comfy-audio-utils] duck mix not loaded: {_duck_err}")
     _DUCK_CLASS_MAPPINGS, _DUCK_DISPLAY_MAPPINGS = {}, {}
 
+try:
+    from .bg_safe import (
+        NODE_CLASS_MAPPINGS as _BG_CLASS_MAPPINGS,
+        NODE_DISPLAY_NAME_MAPPINGS as _BG_DISPLAY_MAPPINGS,
+    )
+except Exception as _bg_err:
+    print(f"[unlimitededting-comfy-audio-utils] background-to-grey not loaded: {_bg_err}")
+    _BG_CLASS_MAPPINGS, _BG_DISPLAY_MAPPINGS = {}, {}
+
 # Expose node(s) to ComfyUI
 NODE_CLASS_MAPPINGS = {
     "Audio Duration": AudioDurationNode,
@@ -570,6 +579,7 @@ NODE_CLASS_MAPPINGS = {
     **_LP_CLASS_MAPPINGS,
     **_H3S_CLASS_MAPPINGS,
     **_DUCK_CLASS_MAPPINGS,
+    **_BG_CLASS_MAPPINGS,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -582,6 +592,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     **_LP_DISPLAY_MAPPINGS,
     **_H3S_DISPLAY_MAPPINGS,
     **_DUCK_DISPLAY_MAPPINGS,
+    **_BG_DISPLAY_MAPPINGS,
 }
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
