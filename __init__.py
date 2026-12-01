@@ -541,6 +541,15 @@ except Exception as _lp_err:
     print(f"[unlimitededting-comfy-audio-utils] lowpass not loaded: {_lp_err}")
     _LP_CLASS_MAPPINGS, _LP_DISPLAY_MAPPINGS = {}, {}
 
+try:
+    from .h3_sound_split import (
+        NODE_CLASS_MAPPINGS as _H3S_CLASS_MAPPINGS,
+        NODE_DISPLAY_NAME_MAPPINGS as _H3S_DISPLAY_MAPPINGS,
+    )
+except Exception as _h3s_err:  # never let the prompt splitter break the loaders other workflows rely on
+    print(f"[unlimitededting-comfy-audio-utils] H3 sound split not loaded: {_h3s_err}")
+    _H3S_CLASS_MAPPINGS, _H3S_DISPLAY_MAPPINGS = {}, {}
+
 # Expose node(s) to ComfyUI
 NODE_CLASS_MAPPINGS = {
     "Audio Duration": AudioDurationNode,
@@ -550,6 +559,7 @@ NODE_CLASS_MAPPINGS = {
     **_ARR_CLASS_MAPPINGS,
     **_CUDNN_CLASS_MAPPINGS,
     **_LP_CLASS_MAPPINGS,
+    **_H3S_CLASS_MAPPINGS,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -560,6 +570,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     **_ARR_DISPLAY_MAPPINGS,
     **_CUDNN_DISPLAY_MAPPINGS,
     **_LP_DISPLAY_MAPPINGS,
+    **_H3S_DISPLAY_MAPPINGS,
 }
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
