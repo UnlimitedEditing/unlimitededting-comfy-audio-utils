@@ -90,6 +90,21 @@ def test_no_speech_uses_reference_level():
     assert "none" in rep and abs(rms_db(bed["waveform"][0], 0.5, 2.5) - (m.REF_SPEECH_DB - 8)) < 1.5, rep
 
 
+def test_level_controls():
+    """voice gain moves only the voice; fx/music_below move each track against the voice (the user's three slots)."""
+    v = speechlike()
+    fx, mu = A(noise(5.0, -30)), A(tone(5.0, 440, -15))
+    base_mix, base_bed, _ = m.duck_mix(A(v), fx, mu, duck_db=0)
+    mix_v, bed_v, rep = m.duck_mix(A(v), fx, mu, duck_db=0, voice_gain_db=-6)
+    assert torch.allclose(bed_v["waveform"], base_bed["waveform"]) and "voice -6.0 dB" in rep
+    vo_v = mix_v["waveform"][0] - bed_v["waveform"][0]
+    vo_0 = base_mix["waveform"][0] - base_bed["waveform"][0]
+    assert abs((rms_db(vo_v, 2.2, 2.8) - rms_db(vo_0, 2.2, 2.8)) + 6) < 0.2
+    _, bed_q, _ = m.duck_mix(A(v), fx, None, duck_db=0, fx_below_voice_db=14)
+    _, bed_l, _ = m.duck_mix(A(v), fx, None, duck_db=0, fx_below_voice_db=8)
+    assert abs((rms_db(bed_l["waveform"][0], 0.5, 1.5) - rms_db(bed_q["waveform"][0], 0.5, 1.5)) - 6) < 0.5
+
+
 def test_no_clipping():
     v = speechlike(db=-3)
     mix, _, rep = m.duck_mix(A(v), A(noise(5.0, -3)), A(tone(5.0, 440, -3)), fx_below_voice_db=-20, music_below_voice_db=-20)

@@ -15,7 +15,8 @@ How:
    4 dB under, none at 12 dB under). A linear ramp reaches full depth `lookahead_ms` ahead of each active frame and lets
    go over `release_ms` after it. The dip is `duck_db` deep, scaled per band in the STFT domain: bass (< 200 Hz)
    x bass_depth, mid (300-3500 Hz, the voice) x mid_depth, high (> 5000 Hz) x high_depth, crossfaded in between.
-4. 20 ms fade-in and `fade_out_ms` fade-out on the bed, sum, and scale the mix down if it would clip.
+4. 20 ms fade-in and `fade_out_ms` fade-out on the bed, `voice_gain_db` on the voice, sum, and scale the mix down if it
+   would clip. The three levels (voice gain, fx and music under the voice) are the user's mix controls.
 Pure torch, CPU, a few hundred ms for 10 s of audio. Outputs the mix, the bed alone (for listening) and a level report."""
 import math
 
@@ -117,7 +118,8 @@ def _duck_curve(voice, speech_db, lookahead_ms, release_ms):
 
 
 def duck_mix(voice, fx=None, music=None, fx_below_voice_db=8.0, music_below_voice_db=10.0, duck_db=6.0,
-             lookahead_ms=150.0, release_ms=250.0, bass_depth=0.6, mid_depth=1.0, high_depth=0.8, fade_out_ms=300.0):
+             lookahead_ms=150.0, release_ms=250.0, bass_depth=0.6, mid_depth=1.0, high_depth=0.8, fade_out_ms=300.0,
+             voice_gain_db=0.0):
     """Pure function on AUDIO dicts. -> (mix AUDIO, bed AUDIO, report str)."""
     v = _prep(voice)
     n = v.shape[-1]
@@ -148,7 +150,9 @@ def duck_mix(voice, fx=None, music=None, fx_below_voice_db=8.0, music_below_voic
         bed[..., :fi] *= torch.linspace(0, 1, fi)
     if fo:
         bed[..., n - fo:] *= torch.linspace(1, 0, fo)
-    mix = v + bed
+    if voice_gain_db:  # after the measuring, so the bed keeps its place against the voice as generated
+        rep.append(f"voice {voice_gain_db:+.1f} dB")
+    mix = v * 10 ** (voice_gain_db / 20) + bed
     peak = float(mix.abs().max()) if n else 0.0
     if peak > 0.98:
         mix *= 0.98 / peak
@@ -171,7 +175,8 @@ class DuckMix:
             "mid_depth": F_(1.0, 0.0, 1.0, 0.05, "share of the dip at 300-3500 Hz (the voice)"),
             "high_depth": F_(0.8, 0.0, 1.0, 0.05, "share of the dip above 5 kHz"),
             "fade_out_ms": F_(300.0, 0.0, 5000.0, 10.0, "bed fade-out at the end"),
-        }, "optional": {"fx": ("AUDIO",), "music": ("AUDIO",)}}
+        }, "optional": {"fx": ("AUDIO",), "music": ("AUDIO",),
+                        "voice_gain_db": F_(0.0, -40.0, 24.0, 0.5, "voice level change in the mix (the bed is placed before it)")}}
 
     RETURN_TYPES = ("AUDIO", "AUDIO", "STRING")
     RETURN_NAMES = ("mix", "bed", "report")
@@ -179,9 +184,9 @@ class DuckMix:
     CATEGORY = "audio/utils"
 
     def run(self, voice, fx_below_voice_db, music_below_voice_db, duck_db, lookahead_ms, release_ms, bass_depth,
-            mid_depth, high_depth, fade_out_ms, fx=None, music=None):
+            mid_depth, high_depth, fade_out_ms, fx=None, music=None, voice_gain_db=0.0):
         mix, bed, rep = duck_mix(voice, fx, music, fx_below_voice_db, music_below_voice_db, duck_db, lookahead_ms,
-                                 release_ms, bass_depth, mid_depth, high_depth, fade_out_ms)
+                                 release_ms, bass_depth, mid_depth, high_depth, fade_out_ms, voice_gain_db)
         print(f"[UE_DuckMix] {rep}")
         return (mix, bed, rep)
 
