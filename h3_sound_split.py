@@ -1,21 +1,17 @@
 """UE_H3SoundSplit: a no-model prompt formatter + sound splitter for MiniMax H3 + a Stable Audio 3 sound bed.
 
-Why: H3 makes picture AND sound from one prompt. Stable Audio 3 makes better ambience, room tone and music, but it is
-blind to the picture. This node takes the user's H3 prompt and, with plain rules (no LLM, instant, no VRAM):
+Spec (Jacob, 2026-12-01): the H3 prompt is the trisulero-h3 skill's format (integrated_multimodal_description /
+overall_soundscape / non_diegetic_music). H3 keeps the shot text exactly as written; its overall_soundscape is replaced
+by a "clear recording of the speaker's voice only" sentence and non_diegetic_music by "silence", so H3 renders the voices
+in their own acoustics. The original overall_soundscape text becomes the Stable Audio 3 sound-effects / room-tone /
+ambience track, the original non_diegetic_music text the Stable Audio 3 music track. Mix with UE_DuckMix.
 
-  1. formats it the way the trisulero-h3 skill does (the three H3 fields integrated_multimodal_description /
-     overall_soundscape / non_diegetic_music, a "Live-action, cinematic" opener when no style is named, quoted
-     speech after a speech verb turned into <d>[English] ...</d>, escaped \\<d\\> tags unescaped);
-  2. pulls the non-voice sound out of it for SA3: ambience (wind, rain, birds, crowd, room tone...), foley (crunch,
-     thud, clatter...), and music (the non_diegetic_music field or music words);
-  3. rewrites H3's sound fields so H3 renders ONLY the voices, in the room's own acoustics (mode 1), or the voices
-     plus the sounds of the visible actions (mode 2: synced foley stays with H3, because SA3 cannot see the picture).
+Plain prose (no fields) is formatted first, with plain rules (no LLM, instant): sound clauses (crunch, gulls cry, rain
+patters...) move out of the shot text into overall_soundscape, music clauses into non_diegetic_music, "Live-action,
+cinematic" opens the shot when no style is named, quoted speech after a speech verb becomes <d>[English] ...</d>.
+Backslash-escaped d tags (Graydient's form) are unescaped. Dialogue, <Picture N>/<Subject N>/LoRA tags and "quoted on-screen text" are never split.
 
-mode: -1 = raw pass-through (exactly what came in), 0 = format only (sound stays with H3, sorted into the H3 fields),
-1 = voices only to H3; ambience + foley + music to the bed, 2 = voices + action sounds to H3; ambience + music to the bed.
-A clause that is visible action AND sound ("a train rumbles past", "waves crash on the rocks") stays in H3's picture
-text and is also copied to the bed, so the picture keeps the action. Dialogue, <Picture N>/<Subject N>/LoRA tags and
-"quoted on-screen text" are never split or moved."""
+mode: -1 = raw pass-through, 0 = format only (the sound stays with H3, in its fields), 1 = voice-only H3 + SA3 tracks."""
 import logging
 import re
 
@@ -24,11 +20,10 @@ KEYS = ("integrated_multimodal_description", "detailed_description", "subject_de
 SHOT_KEYS = ("integrated_multimodal_description", "detailed_description")
 KEY_RE = re.compile(r"\b(" + "|".join(KEYS) + r")\s*:", re.I)
 
-VOICE_ONLY = ("Only the spoken voices of the characters, heard with the natural acoustics of the location: its reverb, "
-              "echo and distance. No ambience, no room tone, no background noise, no footsteps, no sound effects, "
-              "no music. Silence between the lines.")
-VOICE_ACTION = ("Only the spoken voices and the sounds of the visible actions{foley}, heard with the natural acoustics "
-                "of the location. No ambience, no room tone, no background noise, no music.")
+VOICE_ONLY = ("A clear recording of the speaker's voice, no ambience, room tone or other environmental sounds, only the "
+              "direct feedback affecting their voice.")
+MUSIC_OFF = "silence"
+FX_PREFIX = "Realistic location sound recording of ambience, room tone and sound effects. "
 GENERIC_SOUND = "Natural sound of the scene, matching the visible action."
 
 # tokens: TOK for <tags> and "quoted text", DTOK for <d>dialogue</d> (a sentence may end right after a line of dialogue)
@@ -87,7 +82,7 @@ SPEECH_QUOTE = re.compile(
     r"yells|yelled|mutter|mutters|muttered|exclaims?|exclaimed|announces?|announced|tells?|told|calls? out|called out|"
     r"adds?|added|continues|continued)\b([^\"“”.]{0,60}?)[\"“]([^\"“”]{1,300})[\"”]", re.I)
 ALIGN = re.compile(r"^\s*(for the target video|how the reference pictures align)", re.I)
-NA = re.compile(r"^\s*(n/?a|none|no music|nothing|-)?\s*\.?\s*$", re.I)
+NA = re.compile(r"^\s*(n/?a|none|no music|nothing|silence|silent|-)?\s*\.?\s*$", re.I)
 _DELIM = re.compile(r"(,\s+|;\s+|\s+and\s+|\s+while\s+|\s+—\s+|\s+-\s+)", re.I)
 
 
@@ -259,76 +254,60 @@ def _setting(shot_text):
     return ""
 
 
+def _field_text(body, spans):
+    return _sa3_clean(_restore(body, spans)).strip()
+
+
 def split_prompt(prompt, mode=1, add_style=True):
-    """Pure function (tested without ComfyUI). -> dict(h3, ambience, foley, music, has_foley, has_music, report)."""
+    """Pure function (tested without ComfyUI). -> dict(h3, fx, music, has_music, report).
+
+    Jacob's spec (2026-12-01): the H3 prompt keeps its shot text exactly; overall_soundscape becomes VOICE_ONLY and
+    non_diegetic_music becomes "silence". The original soundscape text is the SA3 sound-effects / room-tone / ambience
+    track, the original music text the SA3 music track. Plain prose is first formatted into the three fields."""
     if mode < 0 or not prompt.strip():
-        return {"h3": prompt, "ambience": "", "foley": "", "music": "", "has_foley": False, "has_music": False,
-                "report": "pass-through"}
+        return {"h3": prompt, "fx": "", "music": "", "has_music": False, "report": "pass-through"}
     text = _quotes_to_dialogue(_norm(prompt))
     tok, spans = _protect(text)
     secs = _sections(tok)
-    b = {"ambient": [], "foley": [], "music": [], "action": [], "voice": []}
-    context, sound_voice, music_src = [], [], ""
-
-    def take(res):
-        for k, v in res[1].items():
-            b[k] += v
-        context.extend(res[2])
-        return res[0]
-
-    if secs is None:  # plain prose -> the three H3 fields
+    sound, music, context = "", "", []
+    if secs is None:  # plain prose -> the three H3 fields; sound clauses move out of the shot text into the sound fields
         pre, sents = [], _sentences(tok)
         while sents and ALIGN.match(sents[0]):
             pre.append(sents.pop(0))
-        shot = take(split_text(" ".join(sents)))
+        shot, b, context = split_text(" ".join(sents))
         if add_style and not STYLE.search(_plain(shot)):
             shot = "Live-action, cinematic. " + shot
         secs = ([(None, " ".join(pre))] if pre else []) + [("integrated_multimodal_description", "[Shot 1] " + shot)]
-    else:
-        new = []
+        sound = _sentence(_tags(b["ambient"] + b["foley"] + b["action"]))
+        music = _sentence(_tags(b["music"]))
+    else:  # structured: shot text untouched, only the two sound fields are read and replaced
+        kept = []
         for key, body in secs:
-            if key in SHOT_KEYS:
-                body = take(split_text(body))
-            elif key == "overall_soundscape":
-                if not NA.match(body):
-                    res = split_text(body, all_sound=True)
-                    for k in ("ambient", "foley", "music", "action"):
-                        b[k] += res[1][k]
-                    sound_voice += res[1]["voice"]
-                continue
+            if key == "overall_soundscape":
+                sound = "" if NA.match(body) else body
             elif key == "non_diegetic_music":
-                music_src = "" if NA.match(body) else body
-                continue
-            new.append((key, body))
-        secs = new
-    act_amb = [c for c in b["action"] if AMBIENT_SRC.search(_plain(c))]
-    act_fol = [c for c in b["action"] if c not in act_amb]
-    music = _tags(([music_src] if music_src else []) + b["music"])
-    voice_extra = (" " + _sentence(_tags(sound_voice))) if sound_voice else ""
-    if mode == 0:
-        sound = _tags(b["ambient"] + b["foley"] + sound_voice) or GENERIC_SOUND
-        secs += [("overall_soundscape", _sentence(sound)), ("non_diegetic_music", _sentence(music) if music else "N/A")]
-    elif mode == 1:
-        secs += [("overall_soundscape", VOICE_ONLY + voice_extra), ("non_diegetic_music", "N/A")]
+                music = "" if NA.match(body) else body
+            else:
+                kept.append((key, body))
+        secs = kept
+    if mode == 0:  # bed off: the sound stays with H3, in its own fields
+        secs += [("overall_soundscape", sound or GENERIC_SOUND), ("non_diegetic_music", music or "N/A")]
     else:
-        fl = _tags(b["foley"] + act_fol)
-        secs += [("overall_soundscape", VOICE_ACTION.format(foley=(": " + fl) if fl else "") + voice_extra),
-                 ("non_diegetic_music", "N/A")]
+        secs += [("overall_soundscape", VOICE_ONLY), ("non_diegetic_music", MUSIC_OFF)]
     h3 = _restore("\n\n".join((f"{k}: {v}" if k else v).strip() for k, v in secs), spans)
-    shot_text = " ".join(v for k, v in secs if k in SHOT_KEYS)
-    amb = _sa3_clean(_restore(_tags(b["ambient"] + act_amb + context), spans))
-    if not amb:
-        amb = _sa3_clean(_restore(_setting(shot_text), spans)) or "a quiet room"
-    ambience = ("ambient field recording, " + amb +
-                ", natural background ambience and room tone, continuous environmental sound")
-    foley = _sa3_clean(_restore(_tags(b["foley"] + act_fol), spans)) if mode == 1 else ""
-    foley = ("foley sound effects, " + foley + ", isolated, close and clear") if foley else ""
-    music = _sa3_clean(_restore(music, spans))
-    musicp = (music + ", instrumental") if music else ""
-    report = (f"mode {mode} | ambience: {amb} | foley: {foley or '-'} | music: {music or '-'} | "
-              f"action kept in the picture text: {_tags(b['action']) or '-'}")
-    return {"h3": h3, "ambience": ambience, "foley": foley, "music": musicp,
-            "has_foley": bool(foley), "has_music": bool(musicp) and mode >= 1, "report": report}
+    fx = _field_text(sound, spans)
+    if not fx:  # nothing described: room tone of the place, from the first picture sentence
+        shot_text = " ".join(v for k, v in secs if k in SHOT_KEYS)
+        place = _sa3_clean(_restore(_setting(shot_text), spans)) or "a quiet room"
+        amb = _sa3_clean(_restore(_tags(context), spans))
+        fx = "Quiet room tone and natural background ambience of the location: " + place + (". " + amb if amb else "") + "."
+    fx = FX_PREFIX + fx
+    mu = _field_text(music, spans)
+    if mu and not re.search(r"\binstrumental\b", mu, re.I):
+        mu = mu.rstrip(". ") + ". Instrumental."
+    report = f"mode {mode} | fx: {fx} | music: {mu or '-'}"
+    return {"h3": h3, "fx": fx if mode >= 1 else "", "music": mu if mode >= 1 else "",
+            "has_music": bool(mu) and mode >= 1, "report": report}
 
 
 class H3SoundSplit:
@@ -336,13 +315,13 @@ class H3SoundSplit:
     def INPUT_TYPES(cls):
         return {"required": {
             "prompt": ("STRING", {"multiline": True, "default": ""}),
-            "mode": ("INT", {"default": 1, "min": -1, "max": 2,
-                             "tooltip": "-1 raw, 0 format only, 1 voices only to H3, 2 voices + action sounds to H3"}),
+            "mode": ("INT", {"default": 1, "min": -1, "max": 1,
+                             "tooltip": "-1 raw prompt, 0 format only (sound stays with H3), 1 H3 voice only + SA3 fx and music"}),
             "add_style": ("BOOLEAN", {"default": True}),
         }}
 
-    RETURN_TYPES = ("STRING", "STRING", "STRING", "STRING", "BOOLEAN", "BOOLEAN", "STRING")
-    RETURN_NAMES = ("h3_prompt", "ambience_prompt", "foley_prompt", "music_prompt", "has_foley", "has_music", "report")
+    RETURN_TYPES = ("STRING", "STRING", "STRING", "BOOLEAN", "STRING")
+    RETURN_NAMES = ("h3_prompt", "fx_prompt", "music_prompt", "has_music", "report")
     FUNCTION = "run"
     CATEGORY = "audio/utils"
 
@@ -350,10 +329,8 @@ class H3SoundSplit:
         r = split_prompt(prompt, int(mode), bool(add_style))
         logging.info("[UE_H3SoundSplit] %s", r["report"])
         print(f"[UE_H3SoundSplit] {r['report']}\n[UE_H3SoundSplit] H3 prompt: {r['h3']}")
-        # SA3's T5 encoder reads "no music" as music, so the stem prompts carry no negations (cfg 1 has no
-        # negative prompt either). SA3 encoders never get an empty string: a placeholder keeps the (lazy, skipped) branches valid
-        return (r["h3"], r["ambience"] or "quiet room tone", r["foley"] or "silence", r["music"] or "silence",
-                r["has_foley"], r["has_music"], r["report"])
+        # SA3 encoders never get an empty string: a placeholder keeps the (lazy, skipped) branches valid
+        return (r["h3"], r["fx"] or "quiet room tone", r["music"] or "silence", r["has_music"], r["report"])
 
 
 NODE_CLASS_MAPPINGS = {"UE_H3SoundSplit": H3SoundSplit}

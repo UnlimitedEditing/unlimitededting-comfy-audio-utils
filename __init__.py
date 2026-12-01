@@ -550,6 +550,15 @@ except Exception as _h3s_err:  # never let the prompt splitter break the loaders
     print(f"[unlimitededting-comfy-audio-utils] H3 sound split not loaded: {_h3s_err}")
     _H3S_CLASS_MAPPINGS, _H3S_DISPLAY_MAPPINGS = {}, {}
 
+try:
+    from .duck_mix import (
+        NODE_CLASS_MAPPINGS as _DUCK_CLASS_MAPPINGS,
+        NODE_DISPLAY_NAME_MAPPINGS as _DUCK_DISPLAY_MAPPINGS,
+    )
+except Exception as _duck_err:
+    print(f"[unlimitededting-comfy-audio-utils] duck mix not loaded: {_duck_err}")
+    _DUCK_CLASS_MAPPINGS, _DUCK_DISPLAY_MAPPINGS = {}, {}
+
 # Expose node(s) to ComfyUI
 NODE_CLASS_MAPPINGS = {
     "Audio Duration": AudioDurationNode,
@@ -560,6 +569,7 @@ NODE_CLASS_MAPPINGS = {
     **_CUDNN_CLASS_MAPPINGS,
     **_LP_CLASS_MAPPINGS,
     **_H3S_CLASS_MAPPINGS,
+    **_DUCK_CLASS_MAPPINGS,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -571,6 +581,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     **_CUDNN_DISPLAY_MAPPINGS,
     **_LP_DISPLAY_MAPPINGS,
     **_H3S_DISPLAY_MAPPINGS,
+    **_DUCK_DISPLAY_MAPPINGS,
 }
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
